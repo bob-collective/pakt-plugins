@@ -1,14 +1,15 @@
 ---
 name: pakt-agent
-description: Use when a user wants to draft, review, activate, disable, inspect, or authorize trading, payments, services, or vault moves through the Pakt MCP server or HTTP API. Explain Pakt policies in plain language, preserve human owner-wallet approval, and treat proof refusals as final.
+description: Use when a user wants to draft, review, activate, disable, inspect, or authorize trading, exchange-account actions, prediction-market orders, payments, services, or vault moves through the Pakt MCP server or HTTP API. Explain Pakt policies in plain language, preserve human owner-wallet approval, and treat proof refusals as final.
 ---
 
 # Pakt agent
 
 Pakt lets a user set rules, approve the exact policy in a browser with their
 user-owned wallet, and ask Pakt to authorize requests that satisfy those rules.
-Pakt can return a signed, submission-ready request, but it never submits an
-order or moves funds itself.
+Pakt returns signed, submission-ready requests for client-submitted venues.
+For connected Binance, Bybit and Coinbase accounts, the vault submits a proved
+action once and returns a receipt, never authentication material.
 
 ## Choose a transport
 
@@ -179,8 +180,8 @@ its own `expires_after_ms` within the bounded five-minute emergency-exit window;
 it must be an absolute future Unix-millisecond timestamp, oppose an
 authenticated position, and stay within that position's aggregate size. It
 never becomes an unbounded signature.
-The client remains responsible for submission; the call does not submit or move
-funds. After the client observes a supported terminal Hyperliquid or Ethereum
+For client-submitted venues, the client remains responsible for submission.
+After the client observes a supported terminal Hyperliquid or Ethereum
 outcome, call `record_execution_completion(pakt_root, receipt_id, completion)`
 to attach that typed fact to the exact signed receipt. Supported Hyperliquid
 outcomes include fill, definite no-fill, cancellation, and expired-unreconciled;
@@ -188,6 +189,22 @@ Ethereum includes confirmed success, confirmed revert, and finalized nonce
 supersession. The annotation cannot authorize, sign, submit, or change replay
 eligibility. Do not treat an unbroadcast ERC-20 approval as generically expired;
 it remains usable until its Ethereum nonce is consumed.
+
+### Connected exchange accounts
+
+For Binance, Bybit or Coinbase, the human connects the exchange account in the
+browser. Choose that venue's active root with `get_execution_context`. Submit
+one exact `exchange_action` with the venue action and a stable `operation_id`.
+Do not submit an exchange action yourself: `SUBMITTED` is the vault's
+acknowledgement, not a confirmed fill or transfer.
+
+On `recovery_required`, never resend the action to the exchange or use a new
+`operation_id` for it. Call `record_execution_completion` with
+`completion: {"kind":"exchange_reconcile"}` on its receipt and deciding root.
+The vault reads that operation at the exchange. If it returns `PENDING`, only
+reconcile the original receipt again. `unsettled_exchange_operations` lists
+those receipts even after their Pakt is stopped. Stopping a Pakt does not
+cancel resting orders; cancellation is a separate action.
 
 On `account_proof_in_progress`, do not submit another concurrent request; wait
 for the active operation to finish, then retry by the rule for that kind of
@@ -383,6 +400,103 @@ names, never addresses), all at venue `payments`, instance 1, and
 staging payments attestor, which services Pakts also pin) at venue `config`.
 Pakt adds the payments wallet as the `refill` payee, tagged `refill`, on every
 bound chain.
+
+### Prediction markets (Polymarket)
+
+A Polymarket Pakt lets the agent trade outcome shares on Polymarket from the
+account's Polymarket Deposit Wallet, which the account's separate Polymarket
+signer owns. The owner funds the Deposit Wallet with USDC (its address is
+`get_portfolio().balances.polymarket_wallet.address`); the signer holds nothing.
+Only accounts with Polymarket on can use it.
+
+Find markets with `list_polymarket_markets` (optional `query`, paged by
+`next_cursor`). An outcome's `asset_id` is an order's `token_id` and the market's
+`exchange` is the order's `exchange`. The list is informational: Pakt reads
+Polymarket's order book when it decides and refuses an order that names another
+exchange or a closed market.
+
+**Act.** Read `get_execution_context().active_pakts[].polymarket_policy` for the
+`signer`, `deposit_wallet`, allowed `markets`, `max_buy_cost_atomic`,
+`max_buy_price_micros`, `max_listed_markets`, `max_order_age_secs`, the batch deadline window and
+`setup_calls`. Propose each step with a fresh account-wide `operation_id`:
+
+```json
+{ "kind": "polymarket_step",
+  "step": { "operation_id": "pm-order-1", "deposit_wallet": "0x…",
+            "action": { "kind": "order", "exchange": "ctf", "salt": "…",
+                        "token_id": "…", "maker_amount": "…",
+                        "taker_amount": "…", "side": "buy",
+                        "timestamp_ms": 1790000000000, "expiration": "0" } } }
+```
+
+- `order`: `salt` is a fresh random integer from 1 to 9007199254740991 (it is
+  posted as a JSON number); `maker_amount` and `taker_amount` are 6-decimal
+  atomic units (a buy spends pUSD for shares, a sell gives shares for pUSD; a
+  buy's price is `maker_amount / taker_amount`); `timestamp_ms` is the current
+  time. Salts above 9007199254740991 (2^53 - 1) are `invalid_argument` before
+  proving. Optional `action.expiration` is unsigned decimal Unix seconds for
+  GTD, or `"0"` for GTC, FOK or FAK (the default). On `SIGNED_NOT_SUBMITTED`,
+  post `submission.order` unchanged as `order` in Polymarket's CLOB `POST /order`
+  body, adding only outer `orderType` and `owner` (your CLOB API key). The returned
+  `salt` and `signatureType` are JSON integers; every other field is a string,
+  including `expiration` inside `order`. Do not convert amounts or token ids to
+  numbers. Expiration is neither signed nor part of the operation's replay
+  identity: Pakt cannot limit how long an order rests. Then call
+  `record_execution_completion` with `polymarket_order_reported`,
+  `submission.order_hash` and the status the CLOB answered.
+- `clob_auth`: `{ "kind": "clob_auth", "timestamp_secs": … }` signs Polymarket's
+  login. Use `submission.signature` and `submission.timestamp` as the L1
+  headers with `polymarket_policy.signer` as `POLY_ADDRESS` and nonce 0 to
+  create or derive your API credentials. There is nothing to record.
+- `setup`: `{ "kind": "setup", "calls": [...], "deadline": <unix secs> }` is one
+  Deposit Wallet batch of `wrap_usdc`, `unwrap_pusd`, `approve_pusd` and
+  `approve_outcome_tokens` calls in the shapes of `polymarket_policy.setup_calls`.
+  `deadline` must be 10 to 300 seconds after Pakt's attested time. Submit the
+  returned batch through Polymarket's relayer (a `WALLET` transaction to
+  `polymarket_policy.deposit_wallet_factory`, with your own relayer
+  credentials) before its deadline. Once the relayer status or exact transaction
+  confirms its outcome, record `ethereum_transaction_confirmed_success` or
+  `ethereum_transaction_confirmed_revert` with the relayer's transaction hash
+  as `tx_hash`. If neither the relayer status nor the transaction is known,
+  leave the receipt unsettled. A nonce advance does not identify which batch
+  ran: `ethereum_transaction_nonce_superseded` is `invalid_argument` for
+  Polymarket and records nothing, so a later relayer transaction report can
+  still complete the batch. Existing stored reports stay readable; Yield and
+  payments are unchanged. A fresh Deposit Wallet needs the approvals before its
+  first order. Signed batches whose outcome is not recorded are listed as
+  `unsettled_polymarket_steps` in the execution context.
+
+Never supply a nonce, gas or fees. Resending the same `operation_id` returns the
+same signature. Explain refusals in plain words: the buy was too large
+(`PolymarketBuyCostExceeded`) or priced too high (`PolymarketBuyPriceExceeded`),
+the market is not one the Pakt allows (`PolymarketMarketNotAllowed`) or is
+closed (`PolymarketMarketClosed`), there is not enough pUSD or shares
+(`InsufficientPolymarketBalance`), the order or login was stale
+(`PolymarketTimestampOutOfWindow`), a setup call or deadline is not accepted
+(`PolymarketSetupCallNotAllowed`, `PolymarketDeadlineOutOfWindow`), or the
+Deposit Wallet does not exist yet (`PolymarketWalletNotDeployed`: the owner
+creates and funds it in the Pakt app first).
+
+**Buckets.** The Pakt app's chat keeps named lists of outcomes ("buckets") in the
+user's browser; keep your own the same way (each outcome's `asset_id`, its
+market's question and `exchange`, from `list_polymarket_markets`). To bet a total
+across a list, split it in whole cents (equally unless the owner gives weights)
+and propose one `order` step per outcome, one after another, each with its own
+`operation_id` made from one bet id and the leg's place (`pm-bet-7-0`,
+`pm-bet-7-1`, …): Pakt replays the same step and refuses another order under that
+id, so a retry of the bet can never become a second order. Size each leg to its
+market's `tick_size` and `min_order_size_shares` and inside `polymarket_policy`'s
+`max_buy_cost_atomic`, `max_buy_price_micros` and `markets`; skip a leg that
+cannot fit and say why, never shrink or split it. Legs are independent: report
+each as placed, refused (with Pakt's rule), declined by Polymarket or skipped,
+and send nothing more once one's outcome is unknown. To hold trading to a list,
+draft a Polymarket Pakt with `draft_pakt(draft_json)`:
+`{"version":1,"valid_until":18446744073709551615,"constraints":[{"kind":"polymarket-account","venue":"polymarket","instance":1,"params":{"signer":"0x…","deposit_wallet":"0x…","max_order_age_secs":120}},{"kind":"polymarket-orders","venue":"polymarket","instance":1,"params":{"markets":["<asset_id>",…],"max_buy_cost_atomic":"50000000","max_buy_price_micros":900000}}]}`
+with every other term as `polymarket_policy` states it (`draft_pakt` names the
+most outcomes a Pakt may list), call `prepare_pakt_activation`, and give the owner
+the link. The owner replaces the Pakt that is on, and Pakt pauses briefly between
+turning one off and the other on, so nothing can be traded then. A list only
+guides you until that Pakt is on.
 
 ### Vault moves (yield)
 
