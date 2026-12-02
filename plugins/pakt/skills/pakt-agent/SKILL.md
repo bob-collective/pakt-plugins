@@ -451,7 +451,8 @@ exchange or a closed market.
 - `setup`: `{ "kind": "setup", "calls": [...], "deadline": <unix secs> }` is one
   Deposit Wallet batch of `wrap_usdc`, `unwrap_pusd`, `approve_pusd` and
   `approve_outcome_tokens` calls in the shapes of `polymarket_policy.setup_calls`.
-  `deadline` must be 10 to 300 seconds after Pakt's attested time. Submit the
+  `deadline` must be `polymarket_policy.min_batch_deadline_secs` to
+  `max_batch_deadline_secs` seconds after Pakt's attested time. Submit the
   returned batch through Polymarket's relayer (a `WALLET` transaction to
   `polymarket_policy.deposit_wallet_factory`, with your own relayer
   credentials) before its deadline. Once the relayer status or exact transaction
