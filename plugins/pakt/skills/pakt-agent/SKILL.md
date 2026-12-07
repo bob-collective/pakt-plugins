@@ -238,6 +238,35 @@ position on Hyperliquid (or set the flat market to isolated), then retry with a
 fresh nonce. Isolated margin on a `cross_capable` market is supported and does
 not cause this refusal.
 
+### Selling USDT or USDC for Bitcoin (BOB Gateway)
+
+A Gateway Pakt lets the agent sell Ethereum USDT or USDC for native Bitcoin through
+BOB Gateway, paid only to the owner's Bitcoin address. Draft it with
+`allowed-assets` (the Bitcoin entry plus each token's
+`list_gateway_routes().routes[].pakt_support.allowed_asset`), `protocol-allowlist`
+and `allowed-action-kinds` (`"any"`), `trade-size-cap`, `effective-rate-collar`,
+`network-fee-cap` and `sweep-destination`, all at venue `gateway`, instance 1, plus
+`oracle-config` (pubkey
+`02e3bcb2f8677a97515d940cc8af5465c12ea829b7c8a874725bc95acc9a2e8afd`, the
+Gateway attestor) and `expiry-config` at venue `config`. Without `oracle-config`
+the compiler refuses with `MissingRequiredConfig(100)`. `sweep-destination` takes
+the payout's output script as lowercase hex
+(`{"type":"bitcoin","address":"0014<20-byte hash>"}` for a `bc1q` address), and
+the review shows it back as the address: check it with the owner.
+
+A Gateway Pakt cannot be active together with any active trading (Hyperliquid),
+Payments, Yield, Polymarket or paying Services Pakt on the account. Before
+drafting, call `list_pakts`, show the owner every active Pakt of those kinds, and
+let them decide which to turn off; activation refuses and names one blocker at a
+time. Fund the execution wallet
+(`get_portfolio().balances.execution_wallet`) with the token and Ethereum gas.
+Gateway has a minimum order (about $15 at the time of writing): read it from a
+v4 get-quote first. Then propose the ERC-20 approval and the Gateway order as two
+separate `propose_execution` calls and broadcast each signed transaction
+yourself. Gateway picks up the order transaction from the chain; no registration
+call is needed. The full sequence is in the "Gateway USDC to Bitcoin Round Trip"
+guide.
+
 ### Paying for a service (x402 / MPP)
 
 When a merchant answers HTTP 402 and the selected root is a services Pakt with a
