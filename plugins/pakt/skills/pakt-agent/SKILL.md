@@ -149,7 +149,10 @@ changes nothing.
 Use `get_execution_context(cursor?, page_size?)` to obtain the authenticated
 account's revalidated active roots, adapters, network, and venue-native
 Hyperliquid asset selection. `asset_selection` is either `"any"` or an exact
-`{"only":[...]}` list of asset indices. Choose exactly one returned root.
+`{"only":[...]}` list of asset indices. Choose exactly one `active_pakts` root,
+never a `retired_roots` entry. Retired roots cannot authorize new requests;
+their owner must turn off the old set and approve fresh guardrails. Retained
+executable Yield and decision-only Services Pakts remain in `active_pakts`.
 
 Call `propose_execution(pakt_root, intent)` with one exact request accepted by
 that root. A prepared Hyperliquid order comes from the existing venue client;
