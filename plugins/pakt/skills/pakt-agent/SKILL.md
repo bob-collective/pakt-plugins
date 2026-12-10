@@ -263,9 +263,21 @@ time. Fund the execution wallet
 Gateway has a minimum order (about $15 at the time of writing): read it from a
 v4 get-quote first. Then propose the ERC-20 approval and the Gateway order as two
 separate `propose_execution` calls and broadcast each signed transaction
-yourself. Gateway picks up the order transaction from the chain; no registration
+yourself. Approve exactly the order amount, and wait until the approval's block
+is finalized (about 13 minutes) before proposing the order: Pakt reads the
+allowance at the finalized block. Quote and create the order with slippage 50
+bps (`maxSlippage: 50` in the BOB SDK), the value Pakt pins (Gateway's USDC
+default is higher), and propose it immediately after creating it: Gateway sets
+the order's deadline 5 minutes after creation, and Pakt needs 270 seconds of it
+left when its attestor collects evidence. With fewer than about 280 seconds
+left, create a fresh order first. Gateway picks up the order transaction from the chain; no registration
 call is needed. The full sequence is in the "Gateway USDC to Bitcoin Round Trip"
-guide.
+guide. A Gateway `recovery_required` receipt with no signed transaction cannot
+be resent; once the wallet's finalized Ethereum nonce has moved past its nonce,
+close it with `record_execution_completion`
+kind `ethereum_transaction_nonce_superseded`. Pakt checks the wallet's finalized
+nonce itself and refuses the report before that nonce is used. Then build any
+new transaction on the wallet's current nonce.
 
 ### Paying for a service (x402 / MPP)
 
