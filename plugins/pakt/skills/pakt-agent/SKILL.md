@@ -447,11 +447,12 @@ bound chain.
 
 ### Prediction markets (Polymarket)
 
-A Polymarket Pakt lets the agent trade outcome shares on Polymarket from the
-account's Polymarket Deposit Wallet, which the account's separate Polymarket
-signer owns. The owner funds the Deposit Wallet with USDC (its address is
-`get_portfolio().balances.polymarket_wallet.address`); the signer holds nothing.
-Only accounts with Polymarket on can use it.
+A Polymarket session Pakt trades outcome shares from the owner's existing
+Deposit Wallet on polymarket.com. The external owner retains that wallet;
+Pakt's distinct, authorized session key signs orders and logins only. Read
+`get_portfolio().balances.polymarket_wallet` for its on-chain pUSD and positions.
+This read remains available for retained session Pakts with offer gates off;
+an unavailable source is explicit and must not be interpreted as a zero balance.
 
 Find markets with `list_polymarket_markets` (optional `query`, paged by
 `next_cursor`). An outcome's `asset_id` is an order's `token_id` and the market's
@@ -459,10 +460,18 @@ Find markets with `list_polymarket_markets` (optional `query`, paged by
 Polymarket's order book when it decides and refuses an order that names another
 exchange or a closed market.
 
-**Act.** Read `get_execution_context().active_pakts[].polymarket_policy` for the
-`signer`, `deposit_wallet`, allowed `markets`, `max_buy_cost_atomic`,
-`max_buy_price_micros`, `max_listed_markets`, `max_order_age_secs`, the batch deadline window and
-`setup_calls`. Propose each step with a fresh account-wide `operation_id`:
+**Draft.** `list_pakt_templates` includes the fillable `polymarket-session`
+`draft_json`. Fill its three explicit identity inputs from this account's
+connection, then compile that JSON, not its template id as a preset. Review
+top-level expiry warnings. Question/outcome labels are best effort; exact ids
+stay under Technical details.
+
+**Act.** Read `get_execution_context().active_pakts[].polymarket_policy` for
+`owner_eoa`, `session_signer`, `deposit_wallet`, allowed `markets`,
+`max_buy_cost_atomic`, `max_buy_price_micros`, `max_order_age_secs` and
+`session_signing_headroom_secs`. The buy cap is notional **before fees**; read
+`list_polymarket_markets().markets[].fees` for the venue's current maker/taker
+fee schedule. Propose each step with a fresh account-wide `operation_id`:
 
 ```json
 { "kind": "polymarket_step",
@@ -490,37 +499,37 @@ exchange or a closed market.
   `submission.order_hash` and the status the CLOB answered.
 - `clob_auth`: `{ "kind": "clob_auth", "timestamp_secs": … }` signs Polymarket's
   login. Use `submission.signature` and `submission.timestamp` as the L1
-  headers with `polymarket_policy.signer` as `POLY_ADDRESS` and nonce 0 to
-  create or derive your API credentials. There is nothing to record.
-- `setup`: `{ "kind": "setup", "calls": [...], "deadline": <unix secs> }` is one
-  Deposit Wallet batch of `wrap_usdc`, `unwrap_pusd`, `approve_pusd` and
-  `approve_outcome_tokens` calls in the shapes of `polymarket_policy.setup_calls`.
-  `deadline` must be `polymarket_policy.min_batch_deadline_secs` to
-  `max_batch_deadline_secs` seconds after Pakt's attested time. Submit the
-  returned batch through Polymarket's relayer (a `WALLET` transaction to
-  `polymarket_policy.deposit_wallet_factory`, with your own relayer
-  credentials) before its deadline. Once the relayer status or exact transaction
-  confirms its outcome, record `ethereum_transaction_confirmed_success` or
-  `ethereum_transaction_confirmed_revert` with the relayer's transaction hash
-  as `tx_hash`. If neither the relayer status nor the transaction is known,
-  leave the receipt unsettled. A nonce advance does not identify which batch
-  ran: `ethereum_transaction_nonce_superseded` is `invalid_argument` for
-  Polymarket and records nothing, so a later relayer transaction report can
-  still complete the batch. Existing stored reports stay readable; Yield and
-  payments are unchanged. A fresh Deposit Wallet needs the approvals before its
-  first order. Signed batches whose outcome is not recorded are listed as
-  `unsettled_polymarket_steps` in the execution context.
+  headers with `polymarket_policy.session_signer` as `POLY_ADDRESS` and nonce 0
+  to create or derive your API credentials. A login has no completion. A ready
+  connection's stable `derive_session_credentials` hint does not mean you must
+  derive credentials again: reuse existing credentials or sign a login if needed.
 
-Never supply a nonce, gas or fees. Resending the same `operation_id` returns the
-same signature. Explain refusals in plain words: the buy was too large
-(`PolymarketBuyCostExceeded`) or priced too high (`PolymarketBuyPriceExceeded`),
-the market is not one the Pakt allows (`PolymarketMarketNotAllowed`) or is
-closed (`PolymarketMarketClosed`), there is not enough pUSD or shares
-(`InsufficientPolymarketBalance`), the order or login was stale
-(`PolymarketTimestampOutOfWindow`), a setup call or deadline is not accepted
-(`PolymarketSetupCallNotAllowed`, `PolymarketDeadlineOutOfWindow`), or the
-Deposit Wallet does not exist yet (`PolymarketWalletNotDeployed`: the owner
-creates and funds it in the Pakt app first).
+Setup, approvals, funding and session authorization belong to the owner on
+polymarket.com; the session key cannot perform them. Never supply a nonce, gas
+or fees. An exact unchanged replay returns the durable result with
+`proof_created: false`; changing terms requires a fresh operation id.
+
+After a crash, read `uncompleted_polymarket_orders` in `get_execution_context`:
+each row names its receipt, deciding root, order hash, operation id, signed terms
+and signing time. Recovered terms omit the submission-only expiration: they
+cannot establish the deadline used when posting. Follow `polymarket_orders_next_cursor`
+as `polymarket_orders_cursor` until null, even after an empty filtered page.
+Check `polymarket_orders_status` first: unavailable history has an explicit
+error and is never evidence that no orders were signed.
+The list includes replaced and disabled roots. Use `get_receipt_verification`
+with view `"summary"` to read recorded completion and `nonce_decimal`. Missing
+completion never means an order was not posted or its signature expired.
+The full verifier row retains numeric nonce; forward its original JSON losslessly.
+Proposal
+`exact_u64` maps JSON-pointer paths to exact decimal strings for large integers.
+
+Explain refusals with their actual value and limit, in dollars/price and atomic
+units. A nonexistent token or closed/resolved market without an order book,
+a non-Deposit-Wallet address, or a setup request produces a clear
+`invalid_argument` with no authorization released. A readable closed book can
+produce `PolymarketMarketClosed`. Source outages are not mandate verdicts.
+Wrong/retired roots name the account's active session root. Never retry a
+refusal unchanged or route around it.
 
 **Buckets.** The Pakt app's chat keeps named lists of outcomes ("buckets") in the
 user's browser; keep your own the same way (each outcome's `asset_id`, its
@@ -536,12 +545,17 @@ cannot fit and say why, never shrink or split it. Legs are independent: report
 each as placed, refused (with Pakt's rule), declined by Polymarket or skipped,
 and send nothing more once one's outcome is unknown. To hold trading to a list,
 draft a Polymarket Pakt with `draft_pakt(draft_json)`:
-`{"version":1,"valid_until":18446744073709551615,"constraints":[{"kind":"polymarket-account","venue":"polymarket","instance":1,"params":{"signer":"0x…","deposit_wallet":"0x…","max_order_age_secs":120}},{"kind":"polymarket-orders","venue":"polymarket","instance":1,"params":{"markets":["<asset_id>",…],"max_buy_cost_atomic":"50000000","max_buy_price_micros":900000}}]}`
-with every other term as `polymarket_policy` states it (`draft_pakt` names the
-most outcomes a Pakt may list), call `prepare_pakt_activation`, and give the owner
-the link. The owner replaces the Pakt that is on, and Pakt pauses briefly between
-turning one off and the other on, so nothing can be traded then. A list only
-guides you until that Pakt is on.
+Start from the fillable `polymarket-session` template, preserve the active
+`polymarket-session-account` identity and every other term, and set
+`polymarket-orders.markets` to the exact listed outcome ids. When the owner asks
+to change guardrails, call `prepare_pakt_disable` for the active session root and
+give the owner its browser approval link. Preparation changes nothing. After
+`list_pakts` confirms that root is disabled, call `prepare_pakt_activation` with
+the new `canonical_ssz` and give the owner the separate activation approval link.
+Pakt pauses briefly between turning one off and the other on; no new trades can
+be authorized while neither is on. Earlier signed orders remain usable: turning
+guardrails off does not revoke or expire them. A bucket only guides you until its
+listed-markets Pakt is approved.
 
 ### Vault moves (yield)
 
