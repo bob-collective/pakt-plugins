@@ -548,13 +548,12 @@ draft a Polymarket Pakt with `draft_pakt(draft_json)`:
 Start from the fillable `polymarket-session` template, preserve the active
 `polymarket-session-account` identity and every other term, and set
 `polymarket-orders.markets` to the exact listed outcome ids. When the owner asks
-to change guardrails, call `prepare_pakt_disable` for the active session root and
-give the owner its browser approval link. Preparation changes nothing. After
-`list_pakts` confirms that root is disabled, call `prepare_pakt_activation` with
-the new `canonical_ssz` and give the owner the separate activation approval link.
-Pakt pauses briefly between turning one off and the other on; no new trades can
-be authorized while neither is on. Earlier signed orders remain usable: turning
-guardrails off does not revoke or expire them. A bucket only guides you until its
+to start approval, call `prepare_pakt_activation` with the new `canonical_ssz`
+and explicit `replace` naming the active session root, then give the owner the
+link. The same owner, Deposit Wallet, session signer and chain are required.
+Their browser approval atomically retires the old activation and activates the
+new root, with no trading pause. Earlier signed orders remain usable; changing
+guardrails never revokes or expires them. A bucket only guides you until its
 listed-markets Pakt is approved.
 
 ### Vault moves (yield)
