@@ -496,7 +496,13 @@ fee schedule. Propose each step with a fresh account-wide `operation_id`:
   numbers. Expiration is neither signed nor part of the operation's replay
   identity: Pakt cannot limit how long an order rests. Then call
   `record_execution_completion` with `polymarket_order_reported`,
-  `submission.order_hash` and the status the CLOB answered.
+  `submission.order_hash` and the status the CLOB answered. `live`, `delayed`
+  and `unmatched` answer `PENDING` and record nothing: the order stays in
+  `uncompleted_polymarket_orders` until you report its final status. A resting
+  (GTC or GTD) order matched only in part is still `live`; report `matched`
+  only once all of it matched. A FAK order never rests: once the CLOB answers
+  `matched`, even for part of it, Polymarket has cancelled the rest, so report
+  `matched`.
 - `clob_auth`: `{ "kind": "clob_auth", "timestamp_secs": … }` signs Polymarket's
   login. Use `submission.signature` and `submission.timestamp` as the L1
   headers with `polymarket_policy.session_signer` as `POLY_ADDRESS` and nonce 0
@@ -513,7 +519,8 @@ After a crash, read `uncompleted_polymarket_orders` in `get_execution_context`:
 each row names its receipt, deciding root, order hash, operation id, signed terms
 and signing time. Recovered terms omit the submission-only expiration: they
 cannot establish the deadline used when posting. Follow `polymarket_orders_next_cursor`
-as `polymarket_orders_cursor` until null, even after an empty filtered page.
+as `polymarket_orders_cursor` until null; every page before the last is full.
+Pass `polymarket_orders_only: true` to read only these order fields.
 Check `polymarket_orders_status` first: unavailable history has an explicit
 error and is never evidence that no orders were signed.
 The list includes replaced and disabled roots. Use `get_receipt_verification`
