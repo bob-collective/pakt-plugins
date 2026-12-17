@@ -546,9 +546,18 @@ and propose one `order` step per outcome, one after another, each with its own
 `operation_id` made from one bet id and the leg's place (`pm-bet-7-0`,
 `pm-bet-7-1`, …): Pakt replays the same step and refuses another order under that
 id, so a retry of the bet can never become a second order. Size each leg to its
-market's `tick_size` and `min_order_size_shares` and inside `polymarket_policy`'s
-`max_buy_cost_atomic`, `max_buy_price_micros` and `markets`; skip a leg that
-cannot fit and say why, never shrink or split it. Legs are independent: report
+market's `tick_size` and `min_order_size_shares` and inside every limit of
+`polymarket_policy`: `markets`, `max_buy_cost_atomic`, `max_buy_price_micros` and
+each entry of `rules` (the minimum price and the ticks over the best offer, the
+cost with the fee at the market's published rate, the shares per outcome counting
+those the wallet holds, the lead before a listed game start). Price a leg exactly
+on the tick: `maker_amount` in whole cents and `taker_amount` chosen so that
+`maker_amount × 1000000 / taker_amount` is exactly that price, never a fraction
+under a minimum. Skip a leg whose best offer is under the minimum price, or
+whose spend at the offer is under Polymarket's $1; never price a leg up to reach
+either. Size a leg over a cost or shares limit down to it; skip a leg that
+cannot fit and name the rule and its limit, never split it. Legs are
+independent: report
 each as placed, refused (with Pakt's rule), declined by Polymarket or skipped,
 and send nothing more once one's outcome is unknown. To hold trading to a list,
 draft a Polymarket Pakt with `draft_pakt(draft_json)`:
